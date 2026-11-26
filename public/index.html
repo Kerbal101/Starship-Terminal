@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STARSHIP TERMINAL // THE QUIET</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+
+:root{
+  --g:#41ff6e; --gm:#25b04a; --gd:#0e4a1e; --bg:#010502;
+  --amber:#ffb000; --red:#ff3a2a; --blue:#52dcff;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;overflow:hidden}
+body{font-family:'VT323','Courier New',monospace;font-size:20px;color:var(--g);
+  text-shadow:0 0 6px rgba(65,255,110,.5);-webkit-font-smoothing:none}
+
+/* ---------- CRT shell ---------- */
+#crt{position:fixed;inset:0;background:radial-gradient(ellipse at center,#031a08 0%,#010502 75%);animation:flick 7s infinite}
+@keyframes flick{0%,100%{opacity:1}4%{opacity:.95}5%{opacity:1}47%{opacity:1}48%{opacity:.88}49%{opacity:1}71%{opacity:.96}72%{opacity:1}}
+#app{position:absolute;inset:0}
+.ov{position:fixed;inset:0;pointer-events:none}
+#scan{z-index:50;background:repeating-linear-gradient(0deg,rgba(0,0,0,.30) 0,rgba(0,0,0,.30) 1px,transparent 1px,transparent 3px)}
+#vig{z-index:51;background:radial-gradient(ellipse at center,transparent 48%,rgba(0,0,0,.82) 100%)}
+#dim{z-index:52;background:#000;opacity:0;transition:opacity .12s}
+#flash{z-index:53;background:#000;opacity:0}
+#flash.go{animation:blk .9s}
+@keyframes blk{0%{opacity:0}8%{opacity:1}20%{opacity:.1}32%{opacity:.95}45%{opacity:.2}60%{opacity:.8}100%{opacity:0}}
+.shake{animation:shk .5s}
+@keyframes shk{0%,100%{transform:none}15%{transform:translate(-6px,3px)}30%{transform:translate(5px,-4px)}45%{transform:translate(-4px,-2px)}60%{transform:translate(3px,4px)}80%{transform:translate(-2px,1px)}}
+#noise{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:49;opacity:.06;image-rendering:pixelated}
+
+/* ---------- basics ---------- */
+.hidden{display:none!important}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px}
+.title{font-size:64px;letter-spacing:8px;text-align:center;text-shadow:0 0 12px var(--g),0 0 32px var(--gm)}
+.sub{font-size:24px;letter-spacing:6px;color:var(--gm);margin-top:-10px;text-align:center}
+.dimtxt{color:var(--gm)}
+.lbl{color:var(--gm);letter-spacing:2px;margin-bottom:4px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.blink{animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.bad{color:var(--red);text-shadow:0 0 8px var(--red)}
+.warn{color:var(--amber);text-shadow:0 0 8px var(--amber)}
+
+.box{position:relative;border:1px solid var(--gm);padding:16px 18px;background:rgba(0,14,4,.72);
+  box-shadow:0 0 10px rgba(65,255,110,.12) inset,0 0 10px rgba(65,255,110,.12)}
+.box>.ttl{position:absolute;top:-12px;left:12px;background:var(--bg);padding:0 8px;color:var(--gm);letter-spacing:3px}
+
+input{background:transparent;border:1px solid var(--gm);color:var(--g);font:inherit;font-size:22px;
+  padding:4px 10px;width:100%;outline:none;caret-color:var(--g);text-shadow:inherit}
+input:focus{border-color:var(--g);box-shadow:0 0 8px rgba(65,255,110,.4)}
+input::placeholder{color:var(--gd)}
+
+.btn{background:transparent;border:1px solid var(--g);color:var(--g);font:inherit;font-size:22px;
+  letter-spacing:2px;padding:3px 16px;cursor:pointer;text-transform:uppercase;text-shadow:inherit}
+.btn:hover:not(:disabled),.btn.on{background:var(--g);color:#000;text-shadow:none}
+.btn:disabled{opacity:.28;cursor:not-allowed}
+.btn.red{border-color:var(--red);color:var(--red)}
+.btn.red:hover:not(:disabled){background:var(--red);color:#000}
+.btn.amber{border-color:var(--amber);color:var(--amber)}
+.btn.amber:hover:not(:disabled){background:var(--amber);color:#000}
+.btn.blue{border-color:var(--blue);color:var(--blue)}
+.btn.blue:hover:not(:disabled){background:var(--blue);color:#000}
+.btn.big{font-size:26px;padding:8px 18px;width:100%;text-align:left}
+
+/* ---------- boot ---------- */
+#boot-log{min-width:520px;line-height:1.1;font-size:22px;color:var(--gm);min-height:260px}
+#boot-log .last{color:var(--g)}
+
+/* ---------- board / picker ---------- */
+.rowitem{display:flex;gap:16px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--gd)}
+.rowitem:hover{background:rgba(65,255,110,.06)}
+.rowitem .nm{flex:1}
+.role{border:1px solid var(--gd);padding:8px 12px;margin-bottom:8px;cursor:pointer}
+.role:hover,.role.sel{border-color:var(--g);background:rgba(65,255,110,.08)}
+.role .rn{font-size:26px;letter-spacing:2px;display:flex;justify-content:space-between}
+.role .rd{color:var(--gm);font-size:19px}
+
+/* ---------- game layout ---------- */
+#game{align-items:stretch;justify-content:flex-start;gap:0;padding:0}
+#hdr{display:flex;gap:22px;align-items:center;padding:4px 14px;border-bottom:1px solid var(--gd);color:var(--gm);flex-wrap:wrap}
+#hdr .sp{flex:1}
+#hdr .hot{color:var(--g)}
+#main{flex:1;display:flex;min-height:0}
+#station{flex:1;padding:14px;min-width:0;overflow:auto}
+#comms{width:300px;border-left:1px solid var(--gd);display:flex;flex-direction:column;padding:10px;gap:8px;min-height:0}
+#crew{color:var(--gm);font-size:18px;max-height:110px;overflow:auto;line-height:1}
+#crew div{display:flex;justify-content:space-between}
+#log{flex:1;overflow-y:auto;font-size:19px;line-height:1.05;border-top:1px solid var(--gd);padding-top:6px}
+#log div{margin-bottom:3px}
+.l-chat{color:var(--g)} .l-sys{color:var(--gm)} .l-alert{color:var(--amber)} .l-fire{color:var(--blue)}
+.l-amb{color:var(--gm);letter-spacing:1px;opacity:.85}
+#stat{border-top:1px solid var(--gd);padding:3px 14px;display:flex;gap:30px;color:var(--gm);white-space:pre;flex-wrap:wrap}
+::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:var(--gd)}
+
+.panel{display:none;gap:18px;flex-wrap:wrap;align-items:flex-start}
+.panel.on{display:flex}
+.side{width:300px;display:flex;flex-direction:column;gap:10px}
+canvas.view{width:480px;max-width:100%;aspect-ratio:1;border:1px solid var(--gm);background:#010a03;image-rendering:pixelated;
+  box-shadow:0 0 14px rgba(65,255,110,.15)}
+canvas.valve{width:300px;height:300px;image-rendering:pixelated;touch-action:none;cursor:grab;border:1px solid var(--gd);background:#010a03}
+canvas.valve:active{cursor:grabbing}
+.readout{border:1px solid var(--gd);padding:8px 10px;line-height:1.05;background:rgba(0,14,4,.6)}
+.readout .big{font-size:28px;white-space:nowrap}
+#contacts{display:flex;flex-direction:column;gap:4px;max-height:150px;overflow:auto}
+#contacts .btn{font-size:20px;text-align:left;padding:1px 10px}
+#p-wire{white-space:pre;line-height:1;color:var(--gm)}
+pre{font:inherit;white-space:pre;line-height:1.05}
+
+#over{position:absolute;inset:0;z-index:20;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+#over .t{font-size:72px;letter-spacing:8px;color:var(--red);text-shadow:0 0 14px var(--red)}
+
+#toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:60;border:1px solid var(--amber);color:var(--amber);
+  background:#120a00;padding:4px 18px;display:none;letter-spacing:2px;text-shadow:0 0 6px var(--amber)}
+</style>
+</head>
+<body>
+<div id="crt"><div id="app">
+
+  <!-- BOOT -->
+  <div id="boot" class="screen">
+    <div id="boot-log"></div>
+    <div id="boot-hint" class="blink">[ CLICK OR PRESS ANY KEY TO POWER ON ]</div>
+  </div>
+
+  <!-- MENU -->
+  <div id="menu" class="screen hidden">
+    <div class="title">STARSHIP TERMINAL</div>
+    <div class="sub">MK-IV // THE QUIET</div>
+    <div class="box" style="width:430px;margin-top:14px"><span class="ttl">IDENTIFY</span>
+      <div class="lbl">CALLSIGN</div>
+      <input id="callsign" maxlength="16" autocomplete="off" spellcheck="false" placeholder="_">
+      <div class="row" style="margin-top:16px">
+        <button class="btn" id="btn-board">Lobby Board</button>
+        <button class="btn" id="btn-new">New Vessel</button>
+      </div>
+    </div>
+    <div class="dimtxt" id="conn">LINK: --</div>
+    <div class="dimtxt" style="font-size:18px">THERE IS NOTHING OUT THERE.</div>
+  </div>
+
+  <!-- LOBBY BOARD -->
+  <div id="board" class="screen hidden">
+    <div class="title" style="font-size:44px">LOBBY BOARD</div>
+    <div class="box" style="width:680px;max-width:96%"><span class="ttl">ACTIVE VESSELS</span>
+      <div id="board-list" style="max-height:48vh;overflow:auto;min-height:80px"></div>
+    </div>
+    <div class="row"><button class="btn" id="bd-back">Back</button><button class="btn" id="bd-new">New Vessel</button></div>
+  </div>
+
+  <!-- ROLE PICKER -->
+  <div id="picker" class="screen hidden">
+    <div class="title" style="font-size:44px" id="pk-title">SELECT STATION</div>
+    <div class="box" style="width:520px;max-width:96%"><span class="ttl">CREW ASSIGNMENT</span>
+      <div id="pk-name-row" style="margin-bottom:14px"><div class="lbl">VESSEL NAME</div>
+        <input id="shipname" maxlength="20" autocomplete="off" spellcheck="false" placeholder="_"></div>
+      <div id="pk-roles"></div>
+    </div>
+    <div class="row"><button class="btn" id="pk-back">Back</button><button class="btn" id="pk-go">Confirm</button></div>
+  </div>
+
+  <!-- GAME -->
+  <div id="game" class="screen hidden">
+    <div id="hdr">
+      <span class="hot" id="h-ship">VESSEL</span>
+      <span id="h-role">STATION</span>
+      <span class="sp"></span>
+      <span id="h-crew">CREW 1/50</span>
+      <span id="h-time">T+00:00</span>
+      <button class="btn" id="btn-mute" style="font-size:18px;padding:0 10px">Sound: On</button>
+      <button class="btn red" id="btn-leave" style="font-size:18px;padding:0 10px">Abandon</button>
+    </div>
+    <div id="main">
+      <div id="station">
+
+        <!-- SENSOR -->
+        <div class="panel" id="pn-sensor">
+          <canvas class="view" id="radar" width="240" height="240"></canvas>
+          <div class="side">
+            <div class="readout"><div id="s-state">RADAR: --</div><div class="dimtxt" style="font-size:18px">Radar draws power. The sweep only shows what it touches.</div></div>
+            <button class="btn" id="btn-radar">Radar On</button>
+            <div class="lbl" style="margin:0">CONTACTS (click blip or list)</div>
+            <div id="contacts"></div>
+            <div class="readout" id="s-sel">NO CONTACT SELECTED</div>
+            <button class="btn amber" id="btn-report">Transmit to Tactical</button>
+          </div>
+        </div>
+
+        <!-- TACTICAL -->
+        <div class="panel" id="pn-tactical">
+          <canvas class="view" id="scope" width="240" height="240"></canvas>
+          <div class="side">
+            <div class="readout"><div class="big" id="t-state">WEAPON: SAFE</div><div id="t-bar" class="dimtxt">[................]</div></div>
+            <div class="readout" id="t-target">NO TARGET DATA<br><span class="dimtxt">Wait for Sensor Tech.</span></div>
+            <button class="btn amber" id="btn-arm">Arm (2s)</button>
+            <button class="btn blue" id="btn-fire">Fire</button>
+            <button class="btn" id="btn-disarm">Disarm (1s)</button>
+            <div class="dimtxt" style="font-size:18px">Armed gun drains power. Disarm when done.</div>
+          </div>
+        </div>
+
+        <!-- POWER -->
+        <div class="panel" id="pn-power">
+          <div>
+            <canvas class="valve" id="valve" width="150" height="150"></canvas>
+            <div class="dimtxt" style="margin-top:4px">TURN CLOCKWISE TO REGENERATE</div>
+          </div>
+          <div class="side" style="width:340px">
+            <div class="readout"><div class="lbl" style="margin:0">RESERVE</div><div class="big" id="p-res">--</div><div id="p-flow" class="dimtxt">--</div></div>
+            <div class="lbl" style="margin:0">ROUTE POWER (one line at a time)</div>
+            <button class="btn big" id="btn-p-sensor">Sensor Array</button>
+            <button class="btn big" id="btn-p-tactical">Tactical Weapons</button>
+            <button class="btn big red" id="btn-p-none">Cut All</button>
+            <pre id="p-wire"></pre>
+          </div>
+        </div>
+
+        <!-- OBSERVER -->
+        <div class="panel" id="pn-observer">
+          <div class="box" style="min-width:420px"><span class="ttl">DIAGNOSTICS</span><pre id="o-diag"></pre></div>
+        </div>
+
+      </div>
+
+      <div id="comms">
+        <div class="lbl" style="margin:0">CREW</div>
+        <div id="crew"></div>
+        <div id="log"></div>
+        <input id="chat" maxlength="80" autocomplete="off" spellcheck="false" placeholder="> transmit...">
+      </div>
+    </div>
+    <div id="stat"><span id="st-hull"></span><span id="st-pow"></span><span id="st-route"></span><span>THREAT: UNKNOWN</span></div>
+
+    <div id="over" class="hidden">
+      <div class="t">HULL BREACH</div>
+      <div>THE VESSEL WAS LOST.</div>
+      <div id="over-stats" class="dimtxt"></div>
+      <div class="dimtxt blink">REBOOTING...</div>
+    </div>
+  </div>
+
+</div></div>
+
+<canvas id="noise" width="160" height="90"></canvas>
+<div class="ov" id="scan"></div>
+<div class="ov" id="vig"></div>
+<div class="ov" id="dim"></div>
+<div class="ov" id="flash"></div>
+<div id="toast"></div>
+
+<script>
+(function(){
+'use strict';
+const $ = id => document.getElementById(id);
+const D = Math.PI/180, TAU = Math.PI*2;
+const ROLES = {
+  sensor:  { n:'SENSOR TECH', d:'Run the radar. Find what is out there. Tell tactical.' },
+  tactical:{ n:'TACTICAL',    d:'Arm the gun. Fire only at what sensor reports.' },
+  power:   { n:'POWER GRID',  d:'Turn the valve. Choose who gets power.' },
+  observer:{ n:'OBSERVER',    d:'Read-only diagnostics. Watch and advise.' }
+};
+const pad = n => String(n).padStart(2,'0');
+const mmss = s => pad(Math.floor(s/60))+':'+pad(s%60);
+const bar = (p,n=16) => { p=Math.max(0,Math.min(100,p)); const f=Math.round(p/100*n); return '['+'#'.repeat(f)+'.'.repeat(n-f)+']'; };
+
+/* ============ static noise ============ */
+const nz = $('noise'), nx = nz.getContext('2d');
+setInterval(()=>{
+  const im = nx.createImageData(160,90), d = im.data;
+  for(let i=0;i<d.length;i+=4){ d[i]=0; d[i+1]=Math.random()<.5?0:255; d[i+2]=0; d[i+3]=Math.random()*255; }
+  nx.putImageData(im,0,0);
+}, 90);
+
+/* ============ audio (all synthesized) ============ */
+const A = {
+  ctx:null, master:null, muted:false, nb:null,
+  init(){
+    if(this.ctx){ if(this.ctx.state==='suspended') this.ctx.resume(); return; }
+    try{
+      const C = window.AudioContext||window.webkitAudioContext;
+      this.ctx = new C(); this.master = this.ctx.createGain(); this.master.gain.value=.55; this.master.connect(this.ctx.destination);
+      this.drone(); this.creakLoop();
+    }catch(e){}
+  },
+  ok(){ return this.ctx && !this.muted; },
+  noiseBuf(){
+    if(this.nb) return this.nb;
+    const c=this.ctx, b=c.createBuffer(1,c.sampleRate*2,c.sampleRate), d=b.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+    return this.nb=b;
+  },
+  drone(){
+    const c=this.ctx, g=c.createGain(); g.gain.value=.07; g.connect(this.master);
+    [[41,'sine',1],[43.3,'sine',1],[82.5,'triangle',.25]].forEach(([f,t,v])=>{
+      const o=c.createOscillator(), og=c.createGain(); o.type=t; o.frequency.value=f; og.gain.value=v; o.connect(og); og.connect(g); o.start();
+    });
+    const l=c.createOscillator(), lg=c.createGain(); l.frequency.value=.07; lg.gain.value=.03; l.connect(lg); lg.connect(g.gain); l.start();
+    const n=c.createBufferSource(); n.buffer=this.noiseBuf(); n.loop=true;
+    const nf=c.createBiquadFilter(); nf.type='lowpass'; nf.frequency.value=140;
+    const ng=c.createGain(); ng.gain.value=.12; n.connect(nf); nf.connect(ng); ng.connect(g); n.start();
+  },
+  tone(f,d,type='sine',v=.1,to){
+    if(!this.ok()) return;
+    const c=this.ctx, t=c.currentTime, o=c.createOscillator(), g=c.createGain();
+    o.type=type; o.frequency.setValueAtTime(f,t); if(to) o.frequency.exponentialRampToValueAtTime(to,t+d);
+    g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(.0001,t+d);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t+d+.02);
+  },
+  noise(d,v=.1,f=800,type='lowpass',q=1){
+    if(!this.ok()) return;
+    const c=this.ctx, t=c.currentTime, s=c.createBufferSource(), fl=c.createBiquadFilter(), g=c.createGain();
+    s.buffer=this.noiseBuf(); fl.type=type; fl.frequency.value=f; fl.Q.value=q;
+    g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(.0001,t+d);
+    s.connect(fl); fl.connect(g); g.connect(this.master); s.start(t,Math.random()); s.stop(t+d+.02);
+  },
+  tick(){ this.tone(300,.03,'square',.04); },
+  ping(){ this.tone(1300,.35,'sine',.07,1250); },
+  blip(){ this.tone(520,.14,'sine',.06); },
+  beep(){ this.tone(700,.08,'square',.05); setTimeout(()=>this.tone(700,.08,'square',.05),130); },
+  thud(){ this.tone(70,.7,'sine',.7,26); this.noise(.5,.35,320); },
+  zap(){ this.tone(1800,.28,'sawtooth',.1,160); this.noise(.2,.1,3000,'highpass'); },
+  heart(){ this.tone(55,.18,'sine',.5,38); setTimeout(()=>this.tone(50,.2,'sine',.4,34),170); },
+  creak(){
+    if(!this.ok()) return;
+    const c=this.ctx, t=c.currentTime, o=c.createOscillator(), f=c.createBiquadFilter(), g=c.createGain();
+    o.type='sawtooth'; o.frequency.setValueAtTime(70,t); o.frequency.linearRampToValueAtTime(48,t+1.8);
+    f.type='bandpass'; f.frequency.value=260; f.Q.value=10;
+    g.gain.setValueAtTime(.0001,t); g.gain.linearRampToValueAtTime(.07,t+.5); g.gain.exponentialRampToValueAtTime(.0001,t+1.9);
+    o.connect(f); f.connect(g); g.connect(this.master); o.start(t); o.stop(t+2);
+  },
+  scrape(){ this.noise(1.3,.06,1700,'bandpass',4); },
+  creakLoop(){ setTimeout(()=>{ this.creak(); this.creakLoop(); }, 14000+Math.random()*24000); },
+  toggleMute(){ this.muted=!this.muted; if(this.master) this.master.gain.value=this.muted?0:.55; return this.muted; }
+};
+
+/* ============ state ============ */
+const S = { name:'', role:'', lobby:null, crew:[], gs:null, gsAt:0, radar:[], blips:{}, ghosts:[], sel:null,
+            lobbies:[], beam:null, inGame:false, dim:0 };
+const socket = io();
+
+function show(id){ document.querySelectorAll('.screen').forEach(s=>s.classList.add('hidden')); $(id).classList.remove('hidden'); }
+let toastT;
+function toast(m){ const t=$('toast'); t.textContent=m; t.style.display='block'; clearTimeout(toastT); toastT=setTimeout(()=>t.style.display='none',2800); A.beep(); }
+
+/* ============ boot ============ */
+const BOOT = [
+  'STARSHIP TERMINAL MK-IV',
+  'BOOT SEQUENCE ........... START',
+  'HULL INTEGRITY .......... OK',
+  'LIFE SUPPORT ............ DEGRADED',
+  'POWER RESERVE ........... LIMITED',
+  'SENSOR ARRAY ............ STANDBY',
+  'EXTERNAL VISUAL ......... NONE',
+  'EXTERNAL AUDIO .......... NONE',
+  '',
+  'THERE IS NOTHING OUT THERE.'
+];
+let booted=false, bootTimer=null;
+function startBoot(){
+  if(booted){ clearTimeout(bootTimer); show('menu'); return; }
+  booted=true; A.init(); $('boot-hint').classList.add('hidden');
+  let i=0;
+  (function nxt(){
+    if(i<BOOT.length){
+      const d=document.createElement('div'); d.textContent=BOOT[i]||'\u00a0';
+      if(i===BOOT.length-1) d.className='last';
+      $('boot-log').appendChild(d); A.tick(); i++;
+      bootTimer=setTimeout(nxt, i>=BOOT.length-1?1100:230);
+    } else bootTimer=setTimeout(()=>show('menu'),1400);
+  })();
+}
+$('boot').addEventListener('click',startBoot);
+document.addEventListener('keydown',()=>{ if(!booted) startBoot(); },{once:false});
+
+/* ============ menu / board / picker ============ */
+try{ $('callsign').value = localStorage.getItem('cs')||''; }catch(e){}
+function getName(){
+  let n=$('callsign').value.trim().slice(0,16)||('ANON-'+(100+Math.floor(Math.random()*900)));
+  S.name=n; try{ localStorage.setItem('cs',n); }catch(e){} return n;
+}
+$('btn-board').onclick=()=>{ getName(); socket.emit('get_lobbies'); renderBoard(); show('board'); };
+$('btn-new').onclick=$('bd-new').onclick=()=>{ getName(); openPicker('create'); };
+$('bd-back').onclick=()=>show('menu');
+
+function renderBoard(){
+  const el=$('board-list'); el.innerHTML='';
+  if(!S.lobbies.length){ const d=document.createElement('div'); d.className='dimtxt'; d.style.padding='14px'; d.textContent='NO VESSELS DETECTED. IT IS VERY QUIET.'; el.appendChild(d); return; }
+  S.lobbies.forEach(l=>{
+    const r=document.createElement('div'); r.className='rowitem';
+    const a=document.createElement('span'); a.className='nm'; a.textContent=l.name;
+    const b=document.createElement('span'); b.className='dimtxt'; b.textContent=l.id;
+    const c=document.createElement('span'); c.textContent=l.count+'/50';
+    const btn=document.createElement('button'); btn.className='btn'; btn.style.fontSize='20px'; btn.textContent='Board';
+    btn.onclick=()=>{ getName(); openPicker('join',l); };
+    r.append(a,b,c,btn); el.appendChild(r);
+  });
+}
+socket.on('lobbies',l=>{ S.lobbies=l; renderBoard(); });
+
+let pick={mode:'create',lobby:null,role:null};
+function openPicker(mode,lobby){
+  pick={mode,lobby:lobby||null,role:null};
+  $('pk-title').textContent = mode==='create' ? 'COMMISSION VESSEL' : 'BOARD: '+lobby.name;
+  $('pk-name-row').classList.toggle('hidden',mode!=='create');
+  const el=$('pk-roles'); el.innerHTML='';
+  Object.entries(ROLES).forEach(([k,v])=>{
+    const d=document.createElement('div'); d.className='role';
+    const n=document.createElement('div'); n.className='rn';
+    const a=document.createElement('span'); a.textContent=v.n; n.appendChild(a);
+    if(mode==='join'){ const c=document.createElement('span'); c.className='dimtxt'; c.textContent=(lobby.roles[k]||0)+' aboard'; n.appendChild(c); }
+    const t=document.createElement('div'); t.className='rd'; t.textContent=v.d;
+    d.append(n,t);
+    d.onclick=()=>{ pick.role=k; el.querySelectorAll('.role').forEach(x=>x.classList.remove('sel')); d.classList.add('sel'); A.tick(); };
+    el.appendChild(d);
+  });
+  show('picker');
+}
+$('pk-back').onclick=()=>{ pick.mode==='join'?show('board'):show('menu'); };
+$('pk-go').onclick=()=>{
+  if(!pick.role) return toast('SELECT A STATION.');
+  S.role=pick.role;
+  if(pick.mode==='create') socket.emit('create_lobby',{name:$('shipname').value.trim()||'THE QUIET ONE',player:S.name,role:S.role});
+  else socket.emit('join_lobby',{id:pick.lobby.id,player:S.name,role:S.role});
+};
+
+/* ============ socket events ============ */
+socket.on('connect',()=>{ $('conn').textContent='LINK: ESTABLISHED'; socket.emit('get_lobbies'); });
+socket.on('disconnect',()=>{ $('conn').textContent='LINK: LOST'; if(S.inGame){ leaveLocal(); toast('LINK LOST.'); } });
+socket.on('toast',toast);
+
+socket.on('joined',d=>{
+  S.lobby={id:d.id,name:d.name}; S.role=d.role; S.crew=d.crew; S.gs=d.gs; S.gsAt=performance.now();
+  S.radar=[]; S.blips={}; S.ghosts=[]; S.sel=null; S.beam=null; S.inGame=true;
+  $('h-ship').textContent='VESSEL: '+d.name+' ['+d.id+']';
+  $('h-role').textContent='STATION: '+ROLES[d.role].n;
+  ['sensor','tactical','power','observer'].forEach(r=>$('pn-'+r).classList.toggle('on',r===d.role));
+  $('log').innerHTML=''; $('over').classList.add('hidden');
+  addLog('sys','TERMINAL ONLINE. NO EXTERNAL VISUAL.');
+  renderCrew(); show('game'); updateUI();
+});
+
+socket.on('state',g=>{
+  S.gs=g; S.gsAt=performance.now();
+  if(!g.radarOn){ S.blips={}; S.radar=[]; S.sel=null; }
+  $('over').classList.toggle('hidden',!g.over);
+  if(g.over) $('over-stats').textContent='SURVIVED '+mmss(g.secs)+'   //   CONTACTS DESTROYED: '+g.kills;
+  updateUI();
+});
+socket.on('radar',list=>{ S.radar=list; });
+socket.on('crew',c=>{ S.crew=c; renderCrew(); });
+socket.on('reset',()=>{ S.blips={}; S.radar=[]; S.sel=null; S.beam=null; $('over').classList.add('hidden'); });
+socket.on('comms',m=>{
+  addLog(m.type,m.text,m.who,m.role);
+  if(m.type==='alert') A.beep();
+  if(m.snd==='creak') A.creak();
+  if(m.snd==='scrape') A.scrape();
+  if(m.snd==='flicker') flicker();
+});
+socket.on('strike',()=>{
+  A.thud();
+  const f=$('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  const a=$('app'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake');
+});
+socket.on('beam',({hit})=>{
+  const t=S.gs&&S.gs.target;
+  S.beam={t:performance.now(),hit,b:t?t.b:0,r:t?t.r:100};
+  A.zap();
+});
+
+function leaveLocal(){
+  S.inGame=false; S.lobby=null; S.gs=null; S.crew=[]; S.blips={}; S.radar=[]; S.dim=0;
+  $('dim').style.opacity=0; $('over').classList.add('hidden'); show('menu');
+}
+$('btn-leave').onclick=()=>{ socket.emit('leave'); leaveLocal(); };
+
+/* ============ comms ============ */
+function addLog(type,text,who,role){
+  const log=$('log'), d=document.createElement('div'); d.className='l-'+type;
+  d.textContent = type==='chat' ? (who+(role?' ['+role+']':'')+': '+text) : (type==='amb' ? '... '+text : '> '+text);
+  log.appendChild(d); while(log.children.length>120) log.removeChild(log.firstChild);
+  log.scrollTop=log.scrollHeight;
+}
+function renderCrew(){
+  const el=$('crew'); el.innerHTML='';
+  S.crew.forEach(p=>{ const d=document.createElement('div'); const a=document.createElement('span'); a.textContent=p.n; const b=document.createElement('span'); b.textContent=ROLES[p.r]?ROLES[p.r].n:p.r; d.append(a,b); el.appendChild(d); });
+}
+$('chat').addEventListener('keydown',e=>{
+  e.stopPropagation();
+  if(e.key==='Enter'){ const v=e.target.value.trim(); if(v){ socket.emit('chat',v); e.target.value=''; } }
+});
+$('btn-mute').onclick=()=>{ const m=A.toggleMute(); $('btn-mute').textContent='Sound: '+(m?'Off':'On'); };
+document.addEventListener('keydown',e=>{ if(e.key==='m'&&document.activeElement.tagName!=='INPUT'){ $('btn-mute').click(); } });
+
+/* ============ UI update ============ */
+function updateUI(){
+  const g=S.gs; if(!g) return;
+  $('h-crew').textContent='CREW '+g.crew+'/50';
+  $('h-time').textContent='T+'+mmss(g.secs);
+  const hc=g.hull<40?'bad':'', pc=g.power<25?'bad':(g.power<50?'warn':'');
+  $('st-hull').innerHTML='HULL <span class="'+hc+'">'+bar(g.hull)+' '+g.hull+'%</span>';
+  $('st-pow').innerHTML='POWER <span class="'+pc+'">'+bar(g.power)+' '+Math.round(g.power)+'%</span>';
+  $('st-route').textContent='ROUTE: '+(g.alloc==='none'?'NONE':g.alloc.toUpperCase());
+  S.dim = g.power<=0 ? .8 : (g.power<30 ? (30-g.power)/30*.55 : 0);
+
+  // sensor
+  $('s-state').textContent = g.radarOn ? 'RADAR: ACTIVE  (-3.0/s)' : (g.alloc==='sensor' ? 'RADAR: STANDBY' : 'RADAR: NO POWER ROUTED');
+  $('btn-radar').textContent = g.radarOn ? 'Radar Off' : 'Radar On';
+  $('btn-radar').classList.toggle('red',g.radarOn);
+
+  // tactical
+  const names={safe:'SAFE',arming:'ARMING',armed:'ARMED',disarming:'DISARMING'};
+  $('t-state').textContent='WEAPON: '+names[g.gun]+((g.gun==='safe'&&g.alloc!=='tactical')?' (NO POWER)':'');
+  $('btn-arm').disabled = g.gun!=='safe';
+  $('btn-fire').disabled = !(g.gun==='armed'&&g.target);
+  $('btn-disarm').disabled = !(g.gun==='armed'||g.gun==='arming');
+  const t=g.target;
+  $('t-target').innerHTML = t
+    ? '<span class="'+(t.stale?'warn':'bad')+'">TARGET E'+t.id+(t.stale?'  (LAST KNOWN)':'  (TRACKING)')+'</span><br>BEARING '+pad3(t.b)+'<br>RANGE   '+Math.round(t.r)+'<br>INTEGRITY '+Math.round(t.hp)+'%'
+    : 'NO TARGET DATA<br><span class="dimtxt">Wait for Sensor Tech.</span>';
+
+  // power
+  ['sensor','tactical','none'].forEach(k=>$('btn-p-'+k).classList.toggle('on',g.alloc===k));
+  $('p-res').textContent=bar(g.power,12)+' '+Math.round(g.power)+'%';
+  $('p-flow').textContent='DRAW -'+g.draw.toFixed(1)+'/s   REGEN +'+g.regen.toFixed(1)+'/s';
+  const a=g.alloc;
+  $('p-wire').textContent =
+    '          +-['+(a==='sensor'?'*':' ')+']-- SENSOR ARRAY\n'+
+    ' RESERVE -+\n'+
+    '          +-['+(a==='tactical'?'*':' ')+']-- TACTICAL WEAPONS';
+
+  // observer
+  $('o-diag').textContent =
+    'HULL      '+bar(g.hull,20)+' '+g.hull+'%\n'+
+    'POWER     '+bar(g.power,20)+' '+Math.round(g.power)+'%\n'+
+    'ROUTE     '+(a==='none'?'NONE':a.toUpperCase())+'\n'+
+    'RADAR     '+(g.radarOn?'ACTIVE':'OFF')+'\n'+
+    'WEAPON    '+names[g.gun]+'\n'+
+    'TARGET    '+(t?'E'+t.id+' BRG '+pad3(t.b)+' RNG '+Math.round(t.r):'NONE')+'\n'+
+    'DRAW      -'+g.draw.toFixed(1)+'/s   REGEN +'+g.regen.toFixed(1)+'/s\n'+
+    'DESTROYED '+g.kills+'\n'+
+    'EXTERNAL  NOTHING DETECTED';
+}
+function pad3(n){ return String(Math.round(n)%360).padStart(3,'0'); }
+
+setInterval(()=>{
+  const el=$('dim'); if(!S.inGame){ el.style.opacity=0; return; }
+  el.style.opacity = Math.min(.92, S.dim + (Math.random()<.04 && S.dim>0 ? .3 : 0));
+},120);
+function flicker(){
+  const el=$('dim'); let n=0;
+  const iv=setInterval(()=>{ el.style.opacity = n%2?0.0:.75; if(++n>6){ clearInterval(iv); } },90);
+}
+// heartbeat when the hull is damaged
+(function beat(){
+  const g=S.gs; let wait=1100;
+  if(S.inGame&&g&&!g.over&&g.hull<50){ A.heart(); wait=g.hull<25?650:1050; }
+  setTimeout(beat,wait);
+})();
+
+/* ============ button actions ============ */
+$('btn-radar').onclick=()=>{ A.tick(); socket.emit('radar'); };
+$('btn-report').onclick=()=>{ if(!S.sel||!S.blips[S.sel]) return toast('SELECT A CONTACT FIRST.'); socket.emit('report',S.sel); };
+$('btn-arm').onclick=()=>{ A.tick(); socket.emit('arm'); };
+$('btn-fire').onclick=()=>socket.emit('fire');
+$('btn-disarm').onclick=()=>{ A.tick(); socket.emit('disarm'); };
+['sensor','tactical','none'].forEach(k=>$('btn-p-'+k).onclick=()=>{ A.tick(); socket.emit('alloc',k); });
+
+/* ============ radar ============ */
+const rc=$('radar'), rx=rc.getContext('2d');
+const crossed=(a,b,x)=> a<=b ? (x>a&&x<=b) : (x>a||x<=b);
+function pol(cx,cy,deg,r){ return {x:cx+Math.sin(deg*D)*r, y:cy-Math.cos(deg*D)*r}; }
+function tri(c,x,y,rot,s,col){
+  c.save(); c.translate(x,y); c.rotate(rot*D);
+  c.beginPath(); c.moveTo(0,-s); c.lineTo(s*.85,s*.8); c.lineTo(-s*.85,s*.8); c.closePath();
+  c.fillStyle=col; c.shadowColor=col; c.shadowBlur=8; c.fill(); c.restore();
+}
+function grid(c,cx,cy,R){
+  c.strokeStyle='rgba(65,255,110,.28)'; c.lineWidth=1;
+  [.25,.5,.75,1].forEach(f=>{ c.beginPath(); c.arc(cx,cy,R*f,0,TAU); c.stroke(); });
+  for(let a=0;a<360;a+=30){ const p=pol(cx,cy,a,R); c.beginPath(); c.moveTo(cx,cy); c.lineTo(p.x,p.y); c.stroke(); }
+  c.fillStyle='rgba(65,255,110,.6)'; c.font='10px VT323, monospace';
+  [['000',0],['090',90],['180',180],['270',270]].forEach(([t,a])=>{ const p=pol(cx,cy,a,R+8); c.fillText(t,p.x-8,p.y+3); });
+  c.fillStyle='rgba(65,255,110,.4)'; [25,50,75].forEach(v=>c.fillText(v,cx+3,cy-R*v/100+9));
+}
+let sweep=0, lastList=0;
+function drawRadar(now,dt){
+  const c=rx, W=240, cx=120, cy=120, R=104, g=S.gs, on=g.radarOn;
+  c.setTransform(1,0,0,1,0,0); c.shadowBlur=0;
+  c.fillStyle='#010a03'; c.fillRect(0,0,W,W);
+  if(!on){
+    for(let i=0;i<260;i++){ c.fillStyle='rgba(40,255,100,'+(Math.random()*.22)+')'; c.fillRect(Math.random()*W,Math.random()*W,2,1); }
+    c.fillStyle='rgba(65,255,110,'+(.5+Math.random()*.3)+')'; c.font='22px VT323, monospace';
+    const msg = g.alloc==='sensor' ? 'RADAR OFF' : 'NO POWER ROUTED';
+    c.fillText(msg, cx-c.measureText(msg).width/2, cy+6);
+    renderContacts(now); return;
+  }
+  grid(c,cx,cy,R);
+
+  const prev=sweep; sweep=(sweep+60*dt)%360;
+  if(sweep<prev) A.ping();
+  S.radar.forEach(e=>{ if(crossed(prev,sweep,e.b)){ if(!S.blips[e.id]) A.blip(); S.blips[e.id]={id:e.id,b:e.b,r:e.r,t:now}; } });
+  if(Math.random()<.004) S.ghosts.push({b:Math.random()*360,r:30+Math.random()*65,t:now});
+
+  // sweep trail
+  for(let i=0;i<28;i++){
+    const a1=sweep-i*1.4, a0=a1-1.4;
+    c.fillStyle='rgba(65,255,110,'+(.24*(1-i/28))+')';
+    c.beginPath(); c.moveTo(cx,cy); c.arc(cx,cy,R,(a0-90)*D,(a1-90)*D); c.closePath(); c.fill();
+  }
+  const lp=pol(cx,cy,sweep,R); c.strokeStyle='rgba(120,255,150,.9)'; c.beginPath(); c.moveTo(cx,cy); c.lineTo(lp.x,lp.y); c.stroke();
+
+  // phantom echoes: faint, unselectable, gone before you can be sure
+  S.ghosts=S.ghosts.filter(gh=>now-gh.t<1800);
+  S.ghosts.forEach(gh=>{
+    const p=pol(cx,cy,gh.b,gh.r/100*R), a=1-(now-gh.t)/1800;
+    c.fillStyle='rgba(65,255,110,'+(.35*a)+')'; c.fillRect(p.x-1,p.y-1,3,3);
+    if(a>.5) c.fillText('?',p.x+4,p.y-3);
+  });
+
+  // real blips (they dim between sweeps)
+  Object.keys(S.blips).forEach(k=>{
+    const b=S.blips[k], age=(now-b.t)/1000;
+    if(age>7){ delete S.blips[k]; if(S.sel==b.id) S.sel=null; return; }
+    const p=pol(cx,cy,b.b,b.r/100*R), al=Math.max(.15,1-age/5.5);
+    c.globalAlpha=al; tri(c,p.x,p.y,b.b,5,'#ff3a2a'); c.globalAlpha=1;
+    c.fillStyle='rgba(255,120,90,'+al+')'; c.font='10px VT323, monospace'; c.fillText('E'+b.id,p.x+7,p.y-4);
+    if(S.sel===b.id){ c.strokeStyle='#ffb000'; c.strokeRect(p.x-9,p.y-9,18,18); }
+  });
+
+  // our ship
+  tri(c,cx,cy,0,4,'#41ff6e');
+  renderContacts(now);
+}
+rc.addEventListener('click',e=>{
+  const r=rc.getBoundingClientRect(), x=(e.clientX-r.left)/r.width*240, y=(e.clientY-r.top)/r.height*240;
+  let best=null, bd=24;
+  Object.values(S.blips).forEach(b=>{ const p=pol(120,120,b.b,b.r/100*104), d=Math.hypot(p.x-x,p.y-y); if(d<bd){ bd=d; best=b.id; } });
+  if(best!=null){ S.sel=best; A.tick(); renderContacts(performance.now(),true); }
+});
+let lastKey='';
+function renderContacts(now,force){
+  if(!force && now-lastList<250) return; lastList=now;
+  const list=Object.values(S.blips).sort((a,b)=>a.r-b.r);
+  const key=list.map(b=>b.id).join(',')+'|'+S.sel;
+  const el=$('contacts');
+  if(key!==lastKey){
+    lastKey=key; el.innerHTML='';
+    if(!list.length){ const d=document.createElement('div'); d.className='dimtxt'; d.textContent='NO CONTACTS.'; el.appendChild(d); }
+    list.forEach(b=>{
+      const btn=document.createElement('button'); btn.className='btn'+(S.sel===b.id?' on':'');
+      btn.textContent='E'+b.id+'  BRG '+pad3(b.b)+'  RNG '+Math.round(b.r);
+      btn.onclick=()=>{ S.sel=b.id; A.tick(); renderContacts(performance.now(),true); };
+      el.appendChild(btn);
+    });
+  }
+  const s=S.sel&&S.blips[S.sel];
+  $('s-sel').innerHTML = s
+    ? '<span class="bad">E'+s.id+'</span>  BRG '+pad3(s.b)+'  RNG '+Math.round(s.r)+'<br><span class="dimtxt">LAST SWEEP '+((now-s.t)/1000).toFixed(1)+'s AGO</span>'
+    : 'NO CONTACT SELECTED';
+}
+
+/* ============ tactical scope ============ */
+const sc=$('scope'), sx=sc.getContext('2d');
+function drawScope(now){
+  const c=sx, W=240, cx=120, cy=120, R=104, g=S.gs, t=g.target;
+  c.setTransform(1,0,0,1,0,0); c.shadowBlur=0;
+  c.fillStyle='#010a03'; c.fillRect(0,0,W,W);
+  grid(c,cx,cy,R);
+  c.strokeStyle='rgba(65,255,110,.35)';
+  c.beginPath(); c.moveTo(cx-R,cy); c.lineTo(cx+R,cy); c.moveTo(cx,cy-R); c.lineTo(cx,cy+R); c.stroke();
+  tri(c,cx,cy,0,4,'#41ff6e');
+
+  if(g.gun==='armed'){ c.strokeStyle='rgba(82,220,255,'+(.5+Math.sin(now/180)*.2)+')'; c.lineWidth=3; c.strokeRect(1,1,W-2,W-2); c.lineWidth=1; }
+  if(g.gun==='arming'||g.gun==='disarming'){ c.strokeStyle='rgba(255,176,0,.4)'; c.strokeRect(1,1,W-2,W-2); }
+
+  if(t){
+    const p=pol(cx,cy,t.b,t.r/100*R);
+    const al = t.stale ? (Math.sin(now/180)>0?.8:.25) : 1;
+    c.setLineDash([3,4]); c.strokeStyle='rgba(255,58,42,'+(.4*al)+')'; c.beginPath(); c.moveTo(cx,cy); c.lineTo(p.x,p.y); c.stroke(); c.setLineDash([]);
+    c.globalAlpha=al; tri(c,p.x,p.y,t.b,6,'#ff3a2a'); c.globalAlpha=1;
+    c.strokeStyle='rgba(255,176,0,'+al+')'; c.strokeRect(p.x-11,p.y-11,22,22);
+    c.fillStyle='rgba(255,120,90,'+al+')'; c.font='10px VT323, monospace';
+    c.fillText('E'+t.id+(t.stale?' LAST KNOWN':''),p.x+13,p.y-6);
+  } else {
+    c.fillStyle='rgba(65,255,110,.5)'; c.font='18px VT323, monospace'; c.fillText('NO TARGET',cx-34,cy+R*.5);
+  }
+
+  const b=S.beam;
+  if(b){
+    const age=now-b.t;
+    if(age>420){ S.beam=null; }
+    else{
+      const end = b.hit ? pol(cx,cy,b.b,b.r/100*R) : pol(cx,cy,b.b,R);
+      c.save(); c.globalAlpha=1-age/420; c.strokeStyle='#52dcff'; c.shadowColor='#52dcff'; c.shadowBlur=10; c.lineWidth=2+Math.floor(Math.random()*2);
+      c.beginPath(); c.moveTo(cx,cy); c.lineTo(end.x,end.y); c.stroke();
+      if(b.hit){ c.lineWidth=1; c.beginPath(); c.arc(end.x,end.y,4+age/18,0,TAU); c.stroke(); }
+      c.restore();
+    }
+  }
+}
+function gunBar(now){
+  const g=S.gs;
+  let txt='[................]';
+  if(g.gun==='armed') txt='[################]';
+  else if(g.gun==='arming'||g.gun==='disarming'){
+    const left=Math.max(0,g.gunLeft-(now-S.gsAt)), f=g.gunTotal?1-left/g.gunTotal:1;
+    const p = g.gun==='arming' ? f : 1-f;
+    txt=bar(p*100,16);
+  }
+  $('t-bar').textContent=txt;
+}
+
+/* ============ valve ============ */
+const vc=$('valve'), vx=vc.getContext('2d');
+let va=0, vAcc=0, vDrag=false, vLast=0, vTick=0;
+function vAng(e){ const r=vc.getBoundingClientRect(); return Math.atan2(e.clientY-(r.top+r.height/2), e.clientX-(r.left+r.width/2)); }
+vc.addEventListener('pointerdown',e=>{ vDrag=true; vc.setPointerCapture(e.pointerId); vLast=vAng(e); });
+vc.addEventListener('pointermove',e=>{
+  if(!vDrag) return;
+  const a=vAng(e); let d=a-vLast;
+  if(d>Math.PI) d-=TAU; if(d<-Math.PI) d+=TAU;
+  vLast=a; va+=d; if(d>0) vAcc+=d;
+  vTick+=Math.abs(d); if(vTick>.52){ vTick=0; A.tick(); }
+});
+['pointerup','pointercancel'].forEach(n=>vc.addEventListener(n,()=>{ vDrag=false; }));
+setInterval(()=>{ if(vAcc>0 && S.role==='power' && S.inGame){ socket.emit('valve',vAcc); vAcc=0; } else if(S.role!=='power') vAcc=0; },100);
+
+function drawValve(now){
+  const c=vx, cx=75, cy=75, R=58, g=S.gs;
+  c.setTransform(1,0,0,1,0,0); c.shadowBlur=0;
+  c.fillStyle='#010a03'; c.fillRect(0,0,150,150);
+  const hot=Math.min(1,(g.regen||0)/6);
+  // tick marks (rotate with wheel)
+  for(let i=0;i<24;i++){
+    const a=va+i*TAU/24, r1=R+4, r2=R+(i%3===0?10:7);
+    c.strokeStyle='rgba(65,255,110,'+(i%3===0?.8:.4)+')'; c.beginPath();
+    c.moveTo(cx+Math.cos(a)*r1,cy+Math.sin(a)*r1); c.lineTo(cx+Math.cos(a)*r2,cy+Math.sin(a)*r2); c.stroke();
+  }
+  c.save(); c.shadowColor='#41ff6e'; c.shadowBlur=6+hot*10;
+  c.strokeStyle='#41ff6e'; c.lineWidth=4; c.beginPath(); c.arc(cx,cy,R,0,TAU); c.stroke(); c.restore();
+  c.lineWidth=3; c.strokeStyle='#25b04a';
+  for(let i=0;i<6;i++){
+    const a=va+i*TAU/6;
+    c.beginPath(); c.moveTo(cx+Math.cos(a)*10,cy+Math.sin(a)*10); c.lineTo(cx+Math.cos(a)*R,cy+Math.sin(a)*R); c.stroke();
+    c.fillStyle='#41ff6e'; c.fillRect(cx+Math.cos(a)*R-3,cy+Math.sin(a)*R-3,6,6);
+  }
+  c.fillStyle='#021a07'; c.strokeStyle='#41ff6e'; c.lineWidth=2; c.beginPath(); c.arc(cx,cy,12,0,TAU); c.fill(); c.stroke();
+  // clockwise hint arrow
+  c.strokeStyle='rgba(65,255,110,.5)'; c.lineWidth=1; c.beginPath(); c.arc(cx,cy,R-12,-2.4,-.9); c.stroke();
+  const ex=cx+Math.cos(-.9)*(R-12), ey=cy+Math.sin(-.9)*(R-12);
+  c.fillStyle='rgba(65,255,110,.6)'; c.beginPath(); c.moveTo(ex+4,ey-1); c.lineTo(ex-3,ey-4); c.lineTo(ex-1,ey+4); c.closePath(); c.fill();
+}
+
+/* ============ main loop ============ */
+let lastT=performance.now();
+function frame(now){
+  const dt=Math.min(.1,(now-lastT)/1000); lastT=now;
+  if(S.inGame && S.gs){
+    if(S.role==='sensor') drawRadar(now,dt);
+    else if(S.role==='tactical'){ drawScope(now); gunBar(now); }
+    else if(S.role==='power') drawValve(now);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
