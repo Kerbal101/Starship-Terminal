@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STARSHIP TERMINAL // MK-IV</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap');
+
+  :root {
+    --green: #00ff41;
+    --green-dim: #00b32c;
+    --green-dark: #003b0f;
+    --green-mid: #007a1f;
+    --bg: #000300;
+    --amber: #ffb300;
+    --red: #ff2200;
+    --blue: #00cfff;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--green);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    min-height: 100vh;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* CRT scanlines */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.13) 2px, rgba(0,0,0,0.13) 4px);
+    pointer-events: none;
+    z-index: 9999;
+  }
+  /* CRT flicker */
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background: rgba(0,255,65,0.012);
+    pointer-events: none;
+    z-index: 9998;
+    animation: flicker 0.1s infinite;
+  }
+  @keyframes flicker { 0%,100%{opacity:1} 50%{opacity:0.97} 25%{opacity:0.99} 75%{opacity:0.98} }
+
+  .glow      { text-shadow: 0 0 8px var(--green), 0 0 20px var(--green-dim); }
+  .glow-amber{ text-shadow: 0 0 8px var(--amber), 0 0 20px rgba(255,179,0,0.5); color: var(--amber); }
+  .glow-red  { text-shadow: 0 0 8px var(--red),   0 0 20px rgba(255,34,0,0.5);  color: var(--red); }
+  .glow-blue { text-shadow: 0 0 8px var(--blue),  0 0 20px rgba(0,207,255,0.5); color: var(--blue); }
+
+  .hidden { display: none !important; }
+
+  /* ── SCREENS ── */
+  .screen {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 16px; padding: 20px;
+  }
+
+  .ascii-logo {
+    font-family: 'VT323', monospace;
+    font-size: 28px; line-height: 1.1;
+    color: var(--green);
+    text-shadow: 0 0 10px var(--green), 0 0 30px var(--green-dim);
+    text-align: center; white-space: pre; letter-spacing: 2px;
+  }
+
+  .t-box {
+    border: 1px solid var(--green);
+    box-shadow: 0 0 8px var(--green-dim), inset 0 0 8px rgba(0,255,65,0.05);
+    padding: 14px 18px; position: relative;
+    background: rgba(0,10,0,0.8);
+  }
+  .t-box-title {
+    position: absolute; top: -9px; left: 10px;
+    background: var(--bg); padding: 0 6px;
+    font-size: 11px; color: var(--green-dim); letter-spacing: 2px;
+  }
+
+  input, select {
+    background: transparent;
+    border: 1px solid var(--green-mid);
+    color: var(--green);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px; padding: 6px 10px;
+    outline: none; width: 100%;
+    caret-color: var(--green);
+  }
+  input:focus, select:focus { border-color: var(--green); box-shadow: 0 0 6px var(--green-dim); }
+  select option { background: #001a00; }
+
+  .btn {
+    background: transparent;
+    border: 1px solid var(--green);
+    color: var(--green);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px; padding: 8px 20px;
+    cursor: pointer; letter-spacing: 2px; text-transform: uppercase;
+    transition: all 0.1s; position: relative; overflow: hidden;
+  }
+  .btn::before { content:''; position:absolute; inset:0; background:var(--green); opacity:0; transition:opacity 0.1s; }
+  .btn:hover::before { opacity: 0.12; }
+  .btn:hover { box-shadow: 0 0 10px var(--green-dim); text-shadow: 0 0 8px var(--green); }
+  .btn:active { transform: scale(0.98); }
+  .btn-red   { border-color:var(--red);   color:var(--red); }
+  .btn-red:hover { box-shadow: 0 0 10px rgba(255,34,0,0.5); }
+  .btn-amber { border-color:var(--amber); color:var(--amber); }
+  .btn-blue  { border-color:var(--blue);  color:var(--blue); }
+  .btn:disabled { opacity:0.3; cursor:not-allowed; }
+
+  /* ── LOBBY BOARD ── */
+  .lobby-entry {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 12px; border-bottom: 1px solid var(--green-dark); gap: 12px;
+  }
+  .lobby-entry:hover { background: rgba(0,255,65,0.05); }
+
+  /* ── GAME ── */
+  #game-screen {
+    display: none; position: fixed; inset: 0;
+    flex-direction: column; background: var(--bg);
+  }
+  #game-screen.active { display: flex; }
+
+  .game-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 14px; border-bottom: 1px solid var(--green-mid);
+    font-size: 11px; color: var(--green-mid); flex-shrink: 0;
+  }
+
+  .game-body { display: flex; flex: 1; overflow: hidden; }
+
+  .panel {
+    border-right: 1px solid var(--green-dark);
+    display: flex; flex-direction: column;
+    overflow: hidden; padding: 10px; gap: 10px;
+  }
+  .panel-title {
+    font-family: 'VT323', monospace; font-size: 20px;
+    color: var(--green-dim); letter-spacing: 3px;
+    border-bottom: 1px solid var(--green-dark);
+    padding-bottom: 4px; text-align: center;
+  }
+
+  /* RADAR */
+  #radar-panel { width: 340px; }
+  #radar-canvas-wrap {
+    position: relative; width: 100%; aspect-ratio: 1;
+    border: 1px solid var(--green-mid);
+    box-shadow: 0 0 12px rgba(0,255,65,0.2);
+    background: #000800; overflow: hidden;
+  }
+  #radar-canvas { display:block; width:100%; height:100%; }
+  .radar-off-overlay {
+    position: absolute; inset: 0; background: #000800;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'VT323', monospace; font-size: 28px;
+    color: var(--green-dark); letter-spacing: 4px;
+  }
+
+  /* TACTICAL */
+  #tactical-panel { width: 420px; }
+  #tac-canvas-wrap {
+    position: relative; width: 100%; height: 220px;
+    border: 1px solid var(--green-mid); background: #000800; overflow: hidden;
+  }
+  #tac-canvas { display:block; width:100%; height:100%; }
+
+  /* POWER */
+  #power-panel { flex: 1; }
+  #valve-canvas-wrap {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; height: 200px;
+  }
+  #valve-canvas { cursor: grab; }
+  #valve-canvas:active { cursor: grabbing; }
+
+  /* COMMS */
+  #comms-panel {
+    width: 240px; border-right: none;
+    border-left: 1px solid var(--green-dark);
+  }
+  .comms-log {
+    flex: 1; overflow-y: auto;
+    font-size: 11px; line-height: 1.6;
+    color: var(--green-dim); padding: 4px;
+  }
+  .comms-log::-webkit-scrollbar { width: 4px; }
+  .comms-log::-webkit-scrollbar-thumb { background: var(--green-dark); }
+  .comms-entry { margin-bottom: 4px; }
+  .comms-entry .sender { color: var(--green); }
+  .comms-entry .msg-alert { color: var(--amber); }
+  .comms-entry .msg-fire  { color: var(--red); }
+  .comms-entry .msg-sys   { color: var(--green-mid); font-style: italic; }
+  .comms-input-row { display:flex; gap:4px; flex-shrink:0; }
+  .comms-input-row input { font-size:11px; }
+  .comms-input-row .btn  { padding:6px 10px; font-size:11px; }
+
+  /* POWER BAR */
+  .power-bar-wrap { display:flex; align-items:center; gap:8px; font-size:11px; }
+  .power-bar { flex:1; height:14px; border:1px solid var(--green-mid); position:relative; background:#000800; }
+  .power-bar-fill { height:100%; background:var(--green); box-shadow:0 0 6px var(--green); transition:width 0.3s; }
+  .power-bar-fill.low { background:var(--red); box-shadow:0 0 6px var(--red); }
+  .power-bar-fill.mid { background:var(--amber); box-shadow:0 0 6px var(--amber); }
+
+  /* STATUS */
+  .status-row { display:flex; justify-content:space-between; font-size:11px; color:var(--green-dim); padding:2px 0; }
+  .status-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--green-dark); margin-right:6px; transition:all 0.3s; }
+  .status-dot.on    { background:var(--green); box-shadow:0 0 6px var(--green); }
+  .status-dot.red   { background:var(--red);   box-shadow:0 0 6px var(--red); }
+  .status-dot.amber { background:var(--amber); box-shadow:0 0 6px var(--amber); }
+
+  /* TARGET DISPLAY */
+  .target-display {
+    border: 1px solid var(--green-dark); padding: 8px;
+    font-size: 11px; min-height: 50px;
+    background: #000500; color: var(--green-mid); line-height: 1.7;
+  }
+  .target-live { color:var(--red); text-shadow:0 0 8px var(--red); animation:blink-red 1s infinite; }
+  @keyframes blink-red { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* ROLE CARDS */
+  .role-card {
+    border: 1px solid var(--green-dark); padding: 10px 14px;
+    cursor: pointer; transition: all 0.15s; margin-bottom: 6px;
+  }
+  .role-card:hover, .role-card.selected { border-color:var(--green); background:rgba(0,255,65,0.06); box-shadow:0 0 8px var(--green-dark); }
+  .role-card .role-name { font-family:'VT323',monospace; font-size:20px; letter-spacing:2px; }
+  .role-card .role-desc { font-size:10px; color:var(--green-mid); margin-top:2px; }
+
+  /* PLAYER LIST */
+  .player-entry {
+    font-size: 11px; padding: 3px 0;
+    display: flex; justify-content: space-between;
+    border-bottom: 1px solid var(--green-dark); color: var(--green-dim);
+  }
+  .player-entry .role-tag { font-size:9px; color:var(--green-mid); }
+
+  /* ENEMY HP */
+  .enemy-hp-bar { height:6px; border:1px solid var(--red); background:#1a0000; margin-top:4px; }
+  .enemy-hp-fill { height:100%; background:var(--red); box-shadow:0 0 4px var(--red); transition:width 0.2s; }
+
+  /* MISC */
+  .sep   { border:none; border-top:1px solid var(--green-dark); margin:4px 0; }
+  .label { font-size:10px; color:var(--green-mid); letter-spacing:1px; text-transform:uppercase; margin-bottom:4px; }
+
+  .ticker {
+    font-size: 10px; color: var(--green-mid); white-space: nowrap;
+    overflow: hidden; border-top: 1px solid var(--green-dark);
+    padding: 3px 8px; flex-shrink: 0;
+  }
+  .ticker span { display:inline-block; animation: scroll-left 30s linear infinite; }
+  @keyframes scroll-left { from{transform:translateX(100%)} to{transform:translateX(-200%)} }
+
+  /* STATUS BAR */
+  #conn-status {
+    position: fixed; bottom: 28px; right: 10px;
+    font-size: 10px; color: var(--green-dark); z-index: 100;
+  }
+  #conn-status.connected { color: var(--green-mid); }
+  #conn-status.error     { color: var(--red); }
+
+  /* ERROR TOAST */
+  #toast {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    background: #1a0000; border: 1px solid var(--red); color: var(--red);
+    padding: 10px 20px; font-size: 12px; letter-spacing: 2px;
+    z-index: 10000; display: none;
+  }
+
+  #static-canvas { position:fixed; inset:0; pointer-events:none; z-index:9997; opacity:0.022; }
+
+  ::-webkit-scrollbar { width:4px; height:4px; }
+  ::-webkit-scrollbar-thumb { background:var(--green-dark); }
+
+  .blink { animation: blink 1s step-end infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+</style>
+</head>
+<body>
+
+<canvas id="static-canvas"></canvas>
+<div id="conn-status">● DISCONNECTED</div>
+<div id="toast"></div>
+
+<!-- ═══════════════ MAIN MENU ═══════════════ -->
+<div id="main-menu" class="screen">
+  <div class="ascii-logo glow">
+╔═══════════════════════════════════════╗
+║  ▄▀▀ ▀█▀ ▄▀▄ █▀▄ ▄▀▀ █▄█ █ █▀▀       ║
+║  ▀▄▄  █  █▀█ █▀▄ ▄██ █ █ █ █▄█       ║
+║        TERMINAL  //  MK-IV            ║
+╚═══════════════════════════════════════╝</div>
+  <div class="t-box" style="width:380px;">
+    <span class="t-box-title">// IDENTIFICATION</span>
+    <div class="label">CALLSIGN</div>
+    <input id="name-input" type="text" maxlength="16" placeholder="ENTER CALLSIGN..." style="margin-bottom:12px;">
+    <div style="display:flex;gap:8px;">
+      <button class="btn" style="flex:1" onclick="goToLobbyBoard()">LOBBY BOARD</button>
+      <button class="btn" style="flex:1" onclick="goToCreate()">CREATE SHIP</button>
+    </div>
+  </div>
+  <div style="font-size:10px;color:var(--green-dark);letter-spacing:2px;">FEDERATION NETWORK — NODE 7 — v3.0.0</div>
+</div>
+
+<!-- ═══════════════ LOBBY BOARD ═══════════════ -->
+<div id="lobby-board-screen" class="screen hidden">
+  <div class="ascii-logo glow" style="font-size:22px;">// STARSHIP NETWORK — LOBBY BOARD //</div>
+  <div class="t-box" style="max-width:700px;width:100%;max-height:60vh;overflow:hidden;display:flex;flex-direction:column;">
+    <span class="t-box-title">// ACTIVE VESSELS</span>
+    <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--green-mid);padding:0 12px 6px;border-bottom:1px solid var(--green-dark);flex-shrink:0;">
+      <span>SHIP NAME</span><span>CREW</span><span>STATUS</span><span>ACTION</span>
+    </div>
+    <div id="lobby-list" style="overflow-y:auto;flex:1;"></div>
+  </div>
+  <button class="btn" onclick="showScreen('main-menu')">◄ BACK</button>
+</div>
+
+<!-- ═══════════════ CREATE LOBBY ═══════════════ -->
+<div id="create-screen" class="screen hidden">
+  <div class="ascii-logo glow" style="font-size:22px;">// COMMISSION NEW VESSEL //</div>
+  <div class="t-box" style="width:380px;">
+    <span class="t-box-title">// SHIP PARAMETERS</span>
+    <div class="label">VESSEL NAME</div>
+    <input id="ship-name-input" type="text" maxlength="20" placeholder="SHIP NAME..." style="margin-bottom:14px;">
+    <div class="label">SELECT YOUR ROLE</div>
+    <div id="role-select-create"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn" style="flex:1" onclick="showScreen('main-menu')">◄ BACK</button>
+      <button class="btn" style="flex:1" onclick="createLobby()">LAUNCH</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ JOIN ROLE SCREEN ═══════════════ -->
+<div id="join-role-screen" class="screen hidden">
+  <div class="ascii-logo glow" style="font-size:22px;">// SELECT DUTY STATION //</div>
+  <div class="t-box" style="width:380px;">
+    <span class="t-box-title">// CREW ASSIGNMENT</span>
+    <div id="role-select-join"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn" style="flex:1" onclick="goToLobbyBoard()">◄ BACK</button>
+      <button class="btn" style="flex:1" onclick="joinWithRole()">BOARD VESSEL</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ GAME ═══════════════ -->
+<div id="game-screen">
+  <div class="game-header">
+    <span id="gh-ship" class="glow">VESSEL: —</span>
+    <span id="gh-role" class="glow-amber">STATION: —</span>
+    <span id="gh-crew">CREW: 0/50</span>
+    <span id="gh-time">00:00:00</span>
+    <button class="btn btn-red" style="padding:4px 12px;font-size:10px;" onclick="leaveGame()">ABANDON SHIP</button>
+  </div>
+
+  <div class="game-body">
+
+    <!-- SENSOR TECH -->
+    <div class="panel" id="radar-panel" style="display:none;">
+      <div class="panel-title">◈ SENSOR ARRAY</div>
+      <div id="radar-canvas-wrap">
+        <canvas id="radar-canvas" width="300" height="300"></canvas>
+        <div class="radar-off-overlay" id="radar-off-overlay">[ RADAR OFFLINE ]</div>
+      </div>
+      <div class="power-bar-wrap">
+        <span class="label" style="margin:0;width:60px;">SYS PWR</span>
+        <div class="power-bar" style="flex:1"><div class="power-bar-fill" id="sensor-power-bar" style="width:100%"></div></div>
+        <span id="sensor-power-pct" style="font-size:10px;">100%</span>
+      </div>
+      <button class="btn" id="radar-toggle-btn" onclick="toggleRadar()">◈ RADAR ON</button>
+      <div class="label">DETECTED CONTACTS</div>
+      <div id="contact-list" style="font-size:11px;color:var(--green-mid);max-height:100px;overflow-y:auto;"></div>
+      <div class="label">REPORT TARGET TO CREW</div>
+      <select id="report-target-select" style="margin-bottom:6px;"></select>
+      <button class="btn" onclick="reportTarget()">⚡ BROADCAST CONTACT</button>
+    </div>
+
+    <!-- TACTICAL -->
+    <div class="panel" id="tactical-panel" style="display:none;">
+      <div class="panel-title">◈ TACTICAL CONTROL</div>
+      <div id="tac-canvas-wrap">
+        <canvas id="tac-canvas" width="400" height="200"></canvas>
+      </div>
+      <div class="power-bar-wrap" style="margin-top:4px;">
+        <span class="label" style="margin:0;width:60px;">SYS PWR</span>
+        <div class="power-bar" style="flex:1"><div class="power-bar-fill" id="tac-power-bar" style="width:100%"></div></div>
+        <span id="tac-power-pct" style="font-size:10px;">100%</span>
+      </div>
+      <div class="label">INCOMING TARGET DATA</div>
+      <div class="target-display" id="tac-target-display">NO TARGET DATA RECEIVED</div>
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+        <button class="btn btn-amber" id="arm-btn"   onclick="armGun()">⚡ ARM WEAPON</button>
+        <button class="btn btn-red"   id="fire-btn"  onclick="fireWeapon()" disabled>◈ FIRE</button>
+        <button class="btn"           id="unarm-btn" onclick="unarmGun()"   disabled>▣ UNARM</button>
+      </div>
+      <div id="arm-status" style="font-size:10px;color:var(--green-mid);margin-top:4px;">WEAPON SAFE</div>
+      <div class="label" style="margin-top:6px;">ENGAGEMENT LOG</div>
+      <div id="tac-log" style="font-size:10px;color:var(--green-dim);max-height:80px;overflow-y:auto;"></div>
+    </div>
+
+    <!-- POWER GRID -->
+    <div class="panel" id="power-panel" style="display:none;flex:1;">
+      <div class="panel-title">◈ POWER GRID CONTROL</div>
+      <div class="label">SHIP POWER RESERVE</div>
+      <div class="power-bar-wrap">
+        <div class="power-bar" style="flex:1"><div class="power-bar-fill" id="main-power-bar" style="width:100%"></div></div>
+        <span id="main-power-pct" style="font-size:11px;min-width:36px;">100%</span>
+      </div>
+      <div class="label" style="margin-top:10px;">POWER ALLOCATION</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn"     onclick="allocatePower('sensor')">► SENSOR ARRAY</button>
+        <button class="btn"     onclick="allocatePower('tactical')">► TACTICAL SYS</button>
+        <button class="btn btn-red" onclick="allocatePower('none')">✕ CUTOFF</button>
+      </div>
+      <div id="pw-alloc-status" style="font-size:11px;color:var(--amber);margin-top:4px;">POWER: UNALLOCATED</div>
+      <div class="label" style="margin-top:12px;">POWER REGENERATION — VALVE CONTROL</div>
+      <div style="font-size:10px;color:var(--green-mid);margin-bottom:6px;">DRAG VALVE CLOCKWISE TO REGENERATE POWER</div>
+      <div id="valve-canvas-wrap">
+        <canvas id="valve-canvas" width="160" height="160"></canvas>
+      </div>
+      <div class="label" style="margin-top:8px;">SYSTEM STATUS</div>
+      <div class="status-row"><span><span class="status-dot" id="dot-sensor"></span>SENSOR ARRAY</span><span id="st-sensor">OFFLINE</span></div>
+      <div class="status-row"><span><span class="status-dot" id="dot-tac"></span>TACTICAL SYS</span><span id="st-tac">OFFLINE</span></div>
+    </div>
+
+    <!-- OBSERVER -->
+    <div class="panel" id="observer-panel" style="display:none;flex:1;align-items:center;justify-content:center;">
+      <div style="text-align:center;color:var(--green-mid);">
+        <div style="font-family:VT323,monospace;font-size:36px;margin-bottom:8px;">COMMAND BRIDGE</div>
+        <div style="font-size:11px;line-height:2;">MONITORING ALL STATIONS<br>ALL COMMS VISIBLE IN COMMS LOG →</div>
+      </div>
+    </div>
+
+    <!-- COMMS -->
+    <div class="panel" id="comms-panel" style="width:240px;border-right:none;border-left:1px solid var(--green-dark);">
+      <div class="panel-title">◈ COMMS</div>
+      <div class="label">CREW MANIFEST</div>
+      <div id="crew-list" style="max-height:120px;overflow-y:auto;margin-bottom:6px;"></div>
+      <hr class="sep">
+      <div class="label">SHIP COMMS LOG</div>
+      <div class="comms-log" id="comms-log"></div>
+      <div class="comms-input-row" style="margin-top:6px;">
+        <input id="chat-input" type="text" maxlength="60" placeholder="MESSAGE..." onkeydown="if(event.key==='Enter')sendChat()">
+        <button class="btn" onclick="sendChat()">TX</button>
+      </div>
+    </div>
+
+  </div>
+  <div class="ticker"><span>STARSHIP TERMINAL MK-IV // FEDERATION NETWORK NODE 7 // ALL STATIONS NOMINAL // MAINTAIN DUTY // COORDINATE WITH CREW // POWER IS SHARED — COMMUNICATE // SENSOR → TACTICAL → POWER — THE CHAIN MUST HOLD</span></div>
+</div>
+
+<script>
+// ══════════════════════════════════════════
+//  STATIC NOISE
+// ══════════════════════════════════════════
+const sCanvas = document.getElementById('static-canvas');
+const sCtx = sCanvas.getContext('2d');
+function resizeStatic(){ sCanvas.width=window.innerWidth; sCanvas.height=window.innerHeight; }
+resizeStatic(); window.addEventListener('resize', resizeStatic);
+function drawNoise(){
+  const img = sCtx.createImageData(sCanvas.width, sCanvas.height);
+  for(let i=0;i<img.data.length;i+=4){
+    const v=Math.random()<0.5?0:255;
+    img.data[i]=0; img.data[i+1]=v; img.data[i+2]=0; img.data[i+3]=Math.floor(Math.random()*35);
+  }
+  sCtx.putImageData(img,0,0);
+}
+setInterval(drawNoise, 80);
+
+// ══════════════════════════════════════════
+//  CONSTANTS
+// ══════════════════════════════════════════
+const ROLES = {
+  sensor:   { name:'SENSOR TECH',  desc:'Operates radar. Detects & reports enemies to crew.' },
+  tactical: { name:'TACTICAL OPS', desc:'Arms & fires weapons at reported targets.' },
+  power:    { name:'POWER GRID',   desc:'Manages ship power. Allocates to systems. Regens via valve.' },
+  observer: { name:'OBSERVER',     desc:'Command overview. Monitors all stations.' }
+};
+
+// ══════════════════════════════════════════
+//  SOCKET.IO
+// ══════════════════════════════════════════
+const socket = io();
+
+let myName = '';
+let myRole = '';
+let currentLobbyId = null;
+let joiningLobbyId = null;
+let selectedRole = '';
+let createRole = '';
+let gameStartTime = null;
+let gameTimerInterval = null;
+
+// Local game state — updated by server
+let gs = {
+  power: 100, powerAlloc: 'none',
+  radarOn: false, gunArmed: false, gunArming: false, gunUnarming: false,
+  enemies: [], reportedTarget: null, beams: []
+};
+let players = {};
+
+// ── Connection status
+const connEl = document.getElementById('conn-status');
+socket.on('connect',    () => { connEl.textContent='● CONNECTED'; connEl.className='connected'; });
+socket.on('disconnect', () => { connEl.textContent='● DISCONNECTED'; connEl.className='error'; });
+
+// ── Lobby list
+socket.on('lobby_list', (list) => {
+  renderLobbyList(list);
+});
+
+// ── Joined a lobby
+socket.on('joined_lobby', ({ lobbyId, lobbyName, players: pl, gs: serverGs }) => {
+  currentLobbyId = lobbyId;
+  players = pl;
+  gs = serverGs;
+  document.getElementById('gh-ship').textContent = 'VESSEL: ' + lobbyName;
+  document.getElementById('gh-role').textContent = 'STATION: ' + (ROLES[myRole]?.name || myRole);
+  startGame();
+});
+
+// ── State updates from server tick
+socket.on('state_update', ({ gs: serverGs, players: pl }) => {
+  gs = serverGs;
+  players = pl;
+  updateAllUI();
+});
+
+// ── Players list update
+socket.on('players_update', (pl) => {
+  players = pl;
+  updateCrewList();
+  document.getElementById('gh-crew').textContent = `CREW: ${Object.keys(players).length}/50`;
+});
+
+// ── Comms messages
+socket.on('comms_msg', (payload) => {
+  addCommsMsg(payload);
+});
+
+// ── Error
+socket.on('error_msg', (msg) => {
+  showToast(msg);
+});
+
+// ══════════════════════════════════════════
+//  TOAST
+// ══════════════════════════════════════════
+function showToast(msg, duration=3000){
+  const t = document.getElementById('toast');
+  t.textContent = '⚠ ' + msg;
+  t.style.display = 'block';
+  setTimeout(()=>{ t.style.display='none'; }, duration);
+}
+
+// ══════════════════════════════════════════
+//  SCREEN NAV
+// ══════════════════════════════════════════
+function showScreen(id){
+  document.querySelectorAll('.screen').forEach(s=>{ s.classList.add('hidden'); s.classList.remove('active'); });
+  document.getElementById('game-screen').style.display='none';
+  const el = document.getElementById(id);
+  if(el){ el.classList.remove('hidden'); el.classList.add('active'); }
+}
+
+function goToLobbyBoard(){
+  myName = document.getElementById('name-input').value.trim() || ('ANON-'+socket.id.slice(0,4).toUpperCase());
+  showScreen('lobby-board-screen');
+  socket.emit('get_lobbies');
+}
+
+function goToCreate(){
+  myName = document.getElementById('name-input').value.trim() || ('ANON-'+socket.id.slice(0,4).toUpperCase());
+  renderRoleCards('role-select-create','createRole');
+  showScreen('create-screen');
+}
+
+// ══════════════════════════════════════════
+//  ROLE CARDS
+// ══════════════════════════════════════════
+function renderRoleCards(containerId, stateVar){
+  const c = document.getElementById(containerId);
+  c.innerHTML = '';
+  Object.entries(ROLES).forEach(([key,info])=>{
+    const d = document.createElement('div');
+    d.className = 'role-card';
+    d.innerHTML = `<div class="role-name glow">${info.name}</div><div class="role-desc">${info.desc}</div>`;
+    d.onclick = () => {
+      c.querySelectorAll('.role-card').forEach(x=>x.classList.remove('selected'));
+      d.classList.add('selected');
+      if(stateVar==='createRole') createRole=key;
+      else selectedRole=key;
+    };
+    c.appendChild(d);
+  });
+}
+
+// ══════════════════════════════════════════
+//  LOBBY LIST RENDERING
+// ══════════════════════════════════════════
+function renderLobbyList(list){
+  const el = document.getElementById('lobby-list');
+  if(!list || list.length===0){
+    el.innerHTML = '<div style="text-align:center;padding:20px;color:var(--green-dark);letter-spacing:2px;">NO ACTIVE VESSELS DETECTED</div>';
+    return;
+  }
+  el.innerHTML = list.map(l=>`
+    <div class="lobby-entry">
+      <span class="glow" style="min-width:160px;">${l.name}</span>
+      <span style="color:var(--green-mid);">${l.playerCount}/50</span>
+      <span style="color:var(--amber);font-size:10px;">ACTIVE</span>
+      <button class="btn" style="padding:4px 12px;font-size:10px;" onclick="initJoin('${l.id}')">BOARD</button>
+    </div>
+  `).join('');
+}
+
+// ══════════════════════════════════════════
+//  CREATE / JOIN
+// ══════════════════════════════════════════
+function createLobby(){
+  const sName = document.getElementById('ship-name-input').value.trim();
+  if(!sName){ showToast('ENTER VESSEL NAME'); return; }
+  if(!createRole){ showToast('SELECT A ROLE'); return; }
+  myRole = createRole;
+  socket.emit('create_lobby', { lobbyName: sName, playerName: myName, role: myRole });
+}
+
+function initJoin(lid){
+  joiningLobbyId = lid;
+  renderRoleCards('role-select-join','joinRole');
+  showScreen('join-role-screen');
+}
+
+function joinWithRole(){
+  if(!selectedRole){ showToast('SELECT A ROLE'); return; }
+  myRole = selectedRole;
+  socket.emit('join_lobby', { lobbyId: joiningLobbyId, playerName: myName, role: myRole });
+}
+
+// ══════════════════════════════════════════
+//  GAME START
+// ══════════════════════════════════════════
+function startGame(){
+  document.querySelectorAll('.screen').forEach(s=>{ s.classList.add('hidden'); s.classList.remove('active'); });
+  const gsel = document.getElementById('game-screen');
+  gsel.style.display='flex';
+
+  document.getElementById('radar-panel').style.display    = myRole==='sensor'   ? 'flex' : 'none';
+  document.getElementById('tactical-panel').style.display = myRole==='tactical' ? 'flex' : 'none';
+  document.getElementById('power-panel').style.display    = myRole==='power'    ? 'flex' : 'none';
+  document.getElementById('observer-panel').style.display = myRole==='observer' ? 'flex' : 'none';
+
+  gameStartTime = Date.now();
+  clearInterval(gameTimerInterval);
+  gameTimerInterval = setInterval(updateTimer, 1000);
+
+  initCanvases();
+  initValve();
+  updateAllUI();
+
+  addCommsMsg({ type:'sys', text:'CONNECTED TO VESSEL — DUTY STATION ACTIVE' });
+}
+
+// ══════════════════════════════════════════
+//  TIMER
+// ══════════════════════════════════════════
+function updateTimer(){
+  const s = Math.floor((Date.now()-gameStartTime)/1000);
+  const h=String(Math.floor(s/3600)).padStart(2,'0');
+  const m=String(Math.floor((s%3600)/60)).padStart(2,'0');
+  const ss=String(s%60).padStart(2,'0');
+  document.getElementById('gh-time').textContent=`${h}:${m}:${ss}`;
+}
+
+// ══════════════════════════════════════════
+//  RADAR CANVAS
+// ══════════════════════════════════════════
+let radarCtx, radarAngle=0, radarAnim;
+let tacCtx, tacAnim;
+
+function initCanvases(){
+  const rc=document.getElementById('radar-canvas');
+  if(rc){ radarCtx=rc.getContext('2d'); rc.width=300; rc.height=300; animateRadar(); }
+  const tc=document.getElementById('tac-canvas');
+  if(tc){ tacCtx=tc.getContext('2d'); tc.width=400; tc.height=200; animateTac(); }
+}
+
+function animateRadar(){ if(!radarCtx) return; drawRadar(); radarAnim=requestAnimationFrame(animateRadar); }
+function animateTac()  { if(!tacCtx)  return; drawTac();   tacAnim =requestAnimationFrame(animateTac); }
+
+function drawRadar(){
+  if(!radarCtx) return;
+  const c=radarCtx, W=300, H=300, cx=150, cy=150, R=140;
+  c.clearRect(0,0,W,H);
+  c.fillStyle='#000800'; c.fillRect(0,0,W,H);
+
+  if(!gs.radarOn){
+    const id=c.createImageData(W,H);
+    for(let i=0;i<id.data.length;i+=4){ const v=Math.random()<0.13?Math.floor(Math.random()*70):0; id.data[i]=0;id.data[i+1]=v;id.data[i+2]=0;id.data[i+3]=200; }
+    c.putImageData(id,0,0);
+    document.getElementById('radar-off-overlay').style.display='flex';
+    return;
+  }
+  document.getElementById('radar-off-overlay').style.display='none';
+
+  // Rings
+  for(let r=35;r<=R;r+=35){ c.beginPath(); c.arc(cx,cy,r,0,Math.PI*2); c.strokeStyle='rgba(0,180,30,0.22)'; c.lineWidth=1; c.stroke(); }
+  // Crosshairs
+  c.strokeStyle='rgba(0,180,30,0.18)'; c.lineWidth=1;
+  c.beginPath(); c.moveTo(cx-R,cy); c.lineTo(cx+R,cy); c.stroke();
+  c.beginPath(); c.moveTo(cx,cy-R); c.lineTo(cx,cy+R); c.stroke();
+
+  // Sweep
+  radarAngle=(radarAngle+0.025)%(Math.PI*2);
+  c.save();
+  c.beginPath(); c.moveTo(cx,cy); c.arc(cx,cy,R,radarAngle-0.45,radarAngle); c.closePath();
+  c.fillStyle='rgba(0,255,65,0.13)'; c.fill();
+  c.beginPath(); c.moveTo(cx,cy); c.lineTo(cx+Math.cos(radarAngle)*R, cy+Math.sin(radarAngle)*R);
+  c.strokeStyle='rgba(0,255,65,0.85)'; c.lineWidth=2; c.shadowColor='#00ff41'; c.shadowBlur=8; c.stroke();
+  c.restore();
+
+  // Enemies
+  gs.enemies.forEach(en=>{
+    const ex=en.x*(W/300), ey=en.y*(H/300);
+    c.save();
+    c.translate(ex,ey); c.rotate(en.angle);
+    c.beginPath(); c.moveTo(0,-8); c.lineTo(7,7); c.lineTo(-7,7); c.closePath();
+    c.fillStyle='#ff2200'; c.shadowColor='#ff2200'; c.shadowBlur=14; c.fill();
+    c.restore();
+    const enAng=Math.atan2(ey-cy,ex-cx);
+    const diff=((enAng-radarAngle)+Math.PI*4)%(Math.PI*2);
+    if(diff<0.5){ c.beginPath(); c.arc(ex,ey,5,0,Math.PI*2); c.fillStyle='rgba(255,80,0,0.9)'; c.shadowColor='#ff4400'; c.shadowBlur=16; c.fill(); }
+    c.fillStyle='rgba(255,100,0,0.8)'; c.font='9px Share Tech Mono'; c.fillText(`E${en.id}`,ex+8,ey-4);
+  });
+
+  // Border circle
+  c.save(); c.beginPath(); c.arc(cx,cy,R,0,Math.PI*2); c.strokeStyle='rgba(0,255,65,0.45)'; c.lineWidth=2; c.shadowColor='#00ff41'; c.shadowBlur=12; c.stroke(); c.restore();
+}
+
+function drawTac(){
+  if(!tacCtx) return;
+  const c=tacCtx, W=400, H=200;
+  c.clearRect(0,0,W,H);
+  c.fillStyle='#000800'; c.fillRect(0,0,W,H);
+
+  // Grid
+  c.strokeStyle='rgba(0,80,20,0.28)'; c.lineWidth=1;
+  for(let x=0;x<W;x+=40){ c.beginPath();c.moveTo(x,0);c.lineTo(x,H);c.stroke(); }
+  for(let y=0;y<H;y+=40){ c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke(); }
+
+  // Our ship
+  const sx=50, sy=H/2;
+  c.save(); c.translate(sx,sy);
+  c.beginPath(); c.moveTo(14,0); c.lineTo(-8,10); c.lineTo(-8,-10); c.closePath();
+  c.fillStyle='#00ff41'; c.shadowColor='#00ff41'; c.shadowBlur=14; c.fill();
+  c.restore();
+
+  // Target
+  let tacTX=null, tacTY=null;
+  if(gs.reportedTarget){
+    tacTX=60+(gs.reportedTarget.x/300)*(W-120);
+    tacTY=(gs.reportedTarget.y/300)*H;
+    c.save(); c.translate(tacTX,tacTY); c.rotate(Date.now()*0.002);
+    c.beginPath(); c.moveTo(0,-10); c.lineTo(9,8); c.lineTo(-9,8); c.closePath();
+    c.fillStyle='#ff2200'; c.shadowColor='#ff2200'; c.shadowBlur=16; c.fill();
+    c.restore();
+    // HP bar
+    const hpW=40*(gs.reportedTarget.hp/100);
+    c.fillStyle='rgba(255,34,0,0.7)'; c.fillRect(tacTX-20,tacTY-18,hpW,5);
+    c.strokeStyle='rgba(255,34,0,0.4)'; c.strokeRect(tacTX-20,tacTY-18,40,5);
+    // Reticle
+    c.strokeStyle='rgba(255,100,0,0.55)'; c.lineWidth=1;
+    c.beginPath(); c.arc(tacTX,tacTY,18,0,Math.PI*2); c.stroke();
+    [0,90,180,270].forEach(a=>{ const r=a*Math.PI/180; c.beginPath(); c.moveTo(tacTX+Math.cos(r)*12,tacTY+Math.sin(r)*12); c.lineTo(tacTX+Math.cos(r)*22,tacTY+Math.sin(r)*22); c.stroke(); });
+  }
+
+  // Beams
+  gs.beams.forEach(b=>{
+    const age=(Date.now()-b.t)/600;
+    if(age>1) return;
+    c.save(); c.globalAlpha=1-age;
+    c.strokeStyle='#00cfff'; c.lineWidth=3+Math.floor(Math.random()*2);
+    c.shadowColor='#00cfff'; c.shadowBlur=20;
+    c.beginPath(); c.moveTo(sx+14,sy); c.lineTo(tacTX||200,tacTY||100); c.stroke();
+    c.restore();
+  });
+
+  // Armed glow border
+  if(gs.gunArmed){ c.save(); c.strokeStyle='rgba(0,207,255,0.12)'; c.lineWidth=10; c.strokeRect(0,0,W,H); c.restore(); }
+  c.strokeStyle='rgba(0,180,30,0.35)'; c.lineWidth=1; c.strokeRect(0,0,W,H);
+}
+
+// ══════════════════════════════════════════
+//  VALVE
+// ══════════════════════════════════════════
+let valveCtx, valveAngle=0, isDraggingValve=false, lastMouseAngle=0, lastAngleTime=0;
+
+function initValve(){
+  const vc=document.getElementById('valve-canvas');
+  if(!vc) return;
+  valveCtx=vc.getContext('2d');
+  vc.addEventListener('mousedown', startValveDrag);
+  vc.addEventListener('touchstart', startValveDrag, {passive:true});
+  window.addEventListener('mousemove', onValveDrag);
+  window.addEventListener('touchmove', onValveDrag, {passive:true});
+  window.addEventListener('mouseup', stopValveDrag);
+  window.addEventListener('touchend', stopValveDrag);
+  drawValve();
+}
+
+function getAngle(e, rect){
+  const x=(e.touches?e.touches[0].clientX:e.clientX)-rect.left-80;
+  const y=(e.touches?e.touches[0].clientY:e.clientY)-rect.top-80;
+  return Math.atan2(y,x);
+}
+function startValveDrag(e){
+  isDraggingValve=true;
+  const rect=document.getElementById('valve-canvas').getBoundingClientRect();
+  lastMouseAngle=getAngle(e,rect); lastAngleTime=Date.now();
+}
+function onValveDrag(e){
+  if(!isDraggingValve) return;
+  const rect=document.getElementById('valve-canvas').getBoundingClientRect();
+  const a=getAngle(e,rect);
+  let delta=a-lastMouseAngle;
+  if(delta>Math.PI) delta-=Math.PI*2;
+  if(delta<-Math.PI) delta+=Math.PI*2;
+  valveAngle+=delta;
+  const dt=(Date.now()-lastAngleTime)||16;
+  const speed=Math.abs(delta/dt*100);
+  lastMouseAngle=a; lastAngleTime=Date.now();
+  socket.emit('player_action',{ type:'VALVE_TURN', angle:valveAngle, speed });
+}
+function stopValveDrag(){ isDraggingValve=false; }
+
+function drawValve(){
+  if(!valveCtx){ requestAnimationFrame(drawValve); return; }
+  const c=valveCtx, cx=80, cy=80, R=60;
+  c.clearRect(0,0,160,160);
+  // Outer ring
+  c.beginPath(); c.arc(cx,cy,R,0,Math.PI*2); c.strokeStyle='#00b32c'; c.lineWidth=6; c.shadowColor='#00ff41'; c.shadowBlur=10; c.stroke();
+  // Spokes
+  for(let i=0;i<8;i++){ const a=valveAngle+i*Math.PI/4; c.beginPath(); c.moveTo(cx+Math.cos(a)*20,cy+Math.sin(a)*20); c.lineTo(cx+Math.cos(a)*(R-4),cy+Math.sin(a)*(R-4)); c.strokeStyle='#007a1f'; c.lineWidth=4; c.shadowBlur=0; c.stroke(); }
+  // Hub
+  c.beginPath(); c.arc(cx,cy,18,0,Math.PI*2); c.fillStyle='#001a00'; c.fill(); c.strokeStyle='#00ff41'; c.lineWidth=3; c.shadowColor='#00ff41'; c.shadowBlur=8; c.stroke();
+  // Indicator dot
+  c.beginPath(); c.arc(cx+Math.cos(valveAngle)*18, cy+Math.sin(valveAngle)*18, 5,0,Math.PI*2); c.fillStyle='#00ff41'; c.shadowColor='#00ff41'; c.shadowBlur=14; c.fill();
+  requestAnimationFrame(drawValve);
+}
+
+// ══════════════════════════════════════════
+//  PLAYER ACTIONS → SERVER
+// ══════════════════════════════════════════
+function toggleRadar(){
+  socket.emit('player_action', { type:'RADAR_TOGGLE' });
+}
+
+function reportTarget(){
+  if(!gs.radarOn){ addCommsMsg({type:'sys',text:'RADAR OFFLINE — CANNOT REPORT'}); return; }
+  const sel=document.getElementById('report-target-select');
+  const id=parseInt(sel?.value);
+  const en=gs.enemies.find(e=>e.id===id);
+  if(!en){ addCommsMsg({type:'sys',text:'NO VALID CONTACT SELECTED'}); return; }
+  const target={id:en.id,x:en.x,y:en.y,hp:en.hp};
+  socket.emit('player_action',{type:'REPORT_TARGET',target});
+  socket.emit('comms_msg',{type:'alert',sender:myName,text:`CONTACT E${en.id} REPORTED — X${Math.round(en.x)} Y${Math.round(en.y)} — TACTICAL ENGAGE`});
+}
+
+function armGun(){
+  if(gs.gunArmed||gs.gunArming) return;
+  socket.emit('player_action',{type:'ARM_GUN'});
+  socket.emit('comms_msg',{type:'sys',text:`${myName}: WEAPON ARMING — REQUIRES POWER`});
+  document.getElementById('arm-status').textContent='ARMING... (2s)';
+  document.getElementById('arm-btn').disabled=true;
+  setTimeout(()=>{ document.getElementById('arm-btn').disabled=false; },2100);
+}
+
+function fireWeapon(){
+  if(!gs.gunArmed||!gs.reportedTarget) return;
+  socket.emit('player_action',{type:'FIRE'});
+  socket.emit('comms_msg',{type:'fire',sender:myName,text:`FIRING ON E${gs.reportedTarget?.id} — IMPACT IMMINENT`});
+  addTacLog(`FIRE → E${gs.reportedTarget?.id}`);
+}
+
+function unarmGun(){
+  if(!gs.gunArmed) return;
+  socket.emit('player_action',{type:'UNARM_GUN'});
+  socket.emit('comms_msg',{type:'sys',text:`${myName}: WEAPON UNARMED — POWER RELEASED`});
+  document.getElementById('arm-status').textContent='UNARMING... (1s)';
+  document.getElementById('fire-btn').disabled=true;
+  document.getElementById('unarm-btn').disabled=true;
+  setTimeout(()=>{ document.getElementById('arm-status').textContent='WEAPON SAFE'; }, 1100);
+}
+
+function allocatePower(to){
+  socket.emit('player_action',{type:'ALLOC_POWER',to});
+  socket.emit('comms_msg',{type:'sys',text:`${myName}: POWER ROUTED → ${to.toUpperCase()}`});
+}
+
+function sendChat(){
+  const inp=document.getElementById('chat-input');
+  const msg=inp.value.trim(); if(!msg) return;
+  socket.emit('comms_msg',{type:'chat',sender:myName,text:msg});
+  inp.value='';
+}
+
+function addTacLog(msg){
+  const el=document.getElementById('tac-log'); if(!el) return;
+  const ts=new Date().toLocaleTimeString('en',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  el.innerHTML+=`<div>[${ts}] ${msg}</div>`; el.scrollTop=el.scrollHeight;
+}
+
+// ══════════════════════════════════════════
+//  UI UPDATE
+// ══════════════════════════════════════════
+function updateAllUI(){
+  updatePowerBars();
+  updateContactList();
+  updateTacPanel();
+  updatePowerPanel();
+  updateCrewList();
+  updateRadarToggleBtn();
+  updateArmButtons();
+  document.getElementById('gh-crew').textContent=`CREW: ${Object.keys(players).length}/50`;
+}
+
+function updatePowerBars(){
+  const p=Math.round(gs.power);
+  const cls=p<25?'low':p<50?'mid':'';
+  ['sensor-power-bar','tac-power-bar','main-power-bar'].forEach(id=>{ const el=document.getElementById(id); if(el){ el.style.width=p+'%'; el.className='power-bar-fill '+cls; } });
+  ['sensor-power-pct','tac-power-pct','main-power-pct'].forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent=p+'%'; });
+}
+
+function updateRadarToggleBtn(){
+  const btn=document.getElementById('radar-toggle-btn'); if(!btn) return;
+  btn.textContent=gs.radarOn?'◈ RADAR OFF':'◈ RADAR ON';
+  btn.className=gs.radarOn?'btn btn-red':'btn';
+}
+
+function updateArmButtons(){
+  const armBtn=document.getElementById('arm-btn');
+  const fireBtn=document.getElementById('fire-btn');
+  const unarmBtn=document.getElementById('unarm-btn');
+  const armStatus=document.getElementById('arm-status');
+  if(!armBtn) return;
+  if(gs.gunArmed){
+    armStatus.textContent='WEAPON ARMED — READY TO FIRE';
+    fireBtn.disabled=!gs.reportedTarget;
+    unarmBtn.disabled=gs.gunUnarming;
+    armBtn.disabled=true;
+  } else if(gs.gunArming){
+    armStatus.textContent='ARMING... (2s)';
+    fireBtn.disabled=true; unarmBtn.disabled=true; armBtn.disabled=true;
+  } else if(gs.gunUnarming){
+    armStatus.textContent='UNARMING... (1s)';
+    fireBtn.disabled=true; unarmBtn.disabled=true; armBtn.disabled=true;
+  } else {
+    armStatus.textContent='WEAPON SAFE';
+    fireBtn.disabled=true; unarmBtn.disabled=true; armBtn.disabled=false;
+  }
+}
+
+function updateContactList(){
+  const el=document.getElementById('contact-list'); if(!el) return;
+  if(!gs.radarOn){ el.innerHTML='<span style="color:var(--green-dark)">RADAR OFFLINE</span>'; return; }
+  if(!gs.enemies||gs.enemies.length===0){ el.innerHTML='<span style="color:var(--green-mid)">NO CONTACTS</span>'; return; }
+  el.innerHTML=gs.enemies.map(en=>`
+    <div style="padding:2px 0;border-bottom:1px solid var(--green-dark);">
+      <span class="glow-red">◈ E${en.id}</span>
+      <span style="color:var(--green-mid);margin-left:6px;">X:${Math.round(en.x)} Y:${Math.round(en.y)}</span>
+      <div class="enemy-hp-bar"><div class="enemy-hp-fill" style="width:${en.hp}%"></div></div>
+    </div>
+  `).join('');
+  const sel=document.getElementById('report-target-select'); if(!sel) return;
+  const cur=sel.value;
+  sel.innerHTML=gs.enemies.map(en=>`<option value="${en.id}">E${en.id} — X${Math.round(en.x)} Y${Math.round(en.y)}</option>`).join('');
+  if(cur) sel.value=cur;
+}
+
+function updateTacPanel(){
+  const disp=document.getElementById('tac-target-display'); if(!disp) return;
+  if(gs.reportedTarget){
+    disp.innerHTML=`<span class="target-live">◈ TARGET LOCKED: E${gs.reportedTarget.id}</span><br>X: ${Math.round(gs.reportedTarget.x||0)} &nbsp; Y: ${Math.round(gs.reportedTarget.y||0)}<br>HP: <span style="color:var(--red)">${Math.round(gs.reportedTarget.hp||0)}%</span>`;
+    // Enable fire if armed
+    const fb=document.getElementById('fire-btn'); if(fb&&gs.gunArmed) fb.disabled=false;
+  } else {
+    disp.textContent='AWAITING TARGET DATA FROM SENSOR TECH';
+    const fb=document.getElementById('fire-btn'); if(fb) fb.disabled=true;
+  }
+}
+
+function updatePowerPanel(){
+  const al=gs.powerAlloc;
+  const pst=document.getElementById('pw-alloc-status'); if(pst) pst.textContent='POWER: '+al.toUpperCase();
+  ['dot-sensor','dot-tac'].forEach(id=>{ const d=document.getElementById(id); if(d) d.className='status-dot'; });
+  ['st-sensor','st-tac'].forEach(id=>{ const d=document.getElementById(id); if(d) d.textContent='OFFLINE'; });
+  if(al==='sensor'){ const d=document.getElementById('dot-sensor'); if(d) d.className='status-dot on'; const s=document.getElementById('st-sensor'); if(s) s.textContent='POWERED'; }
+  else if(al==='tactical'){ const d=document.getElementById('dot-tac'); if(d) d.className='status-dot amber'; const s=document.getElementById('st-tac'); if(s) s.textContent='POWERED'; }
+}
+
+function updateCrewList(){
+  const el=document.getElementById('crew-list'); if(!el) return;
+  el.innerHTML=Object.values(players).map(p=>`
+    <div class="player-entry">
+      <span>${p.name}</span>
+      <span class="role-tag">${ROLES[p.role]?.name||p.role}</span>
+    </div>
+  `).join('')||'<div style="color:var(--green-dark);font-size:10px;">NO CREW DATA</div>';
+}
+
+function addCommsMsg(payload){
+  const log=document.getElementById('comms-log'); if(!log) return;
+  const ts=new Date().toLocaleTimeString('en',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const div=document.createElement('div');
+  div.className='comms-entry';
+  if(payload.type==='chat') div.innerHTML=`<span style="color:var(--green-mid)">[${ts}]</span> <span class="sender">${payload.sender}:</span> ${payload.text}`;
+  else if(payload.type==='alert') div.innerHTML=`<span style="color:var(--green-mid)">[${ts}]</span> <span class="msg-alert">⚡ ${payload.sender}: ${payload.text}</span>`;
+  else if(payload.type==='fire')  div.innerHTML=`<span style="color:var(--green-mid)">[${ts}]</span> <span class="msg-fire">◈ ${payload.sender}: ${payload.text}</span>`;
+  else div.innerHTML=`<span style="color:var(--green-mid)">[${ts}]</span> <span class="msg-sys">${payload.text}</span>`;
+  log.appendChild(div);
+  log.scrollTop=log.scrollHeight;
+}
+
+// ══════════════════════════════════════════
+//  LEAVE
+// ══════════════════════════════════════════
+function leaveGame(){
+  socket.emit('leave_lobby');
+  clearInterval(gameTimerInterval);
+  cancelAnimationFrame(radarAnim);
+  cancelAnimationFrame(tacAnim);
+  document.getElementById('game-screen').style.display='none';
+  gs={power:100,powerAlloc:'none',radarOn:false,gunArmed:false,gunArming:false,gunUnarming:false,enemies:[],reportedTarget:null,beams:[]};
+  players={};
+  currentLobbyId=null; myRole='';
+  showScreen('main-menu');
+}
+
+// ══════════════════════════════════════════
+//  BOOT
+// ══════════════════════════════════════════
+renderRoleCards('role-select-create','createRole');
+renderRoleCards('role-select-join','joinRole');
+showScreen('main-menu');
+</script>
+</body>
+</html>
